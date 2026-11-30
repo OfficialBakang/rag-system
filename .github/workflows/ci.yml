@@ -53,7 +53,7 @@ jobs:
         run: python -m pip check
 
       - name: Run Ruff linting
-        run: python -m ruff check tests/ core/chunker.py core/ingestion_pipeline.py core/telemetry.py core/evals.py core/vector_store.py core/generator.py core/retriever.py core/embedder.py core/loader.py api.py rag_config.py api_security.py scripts/docker_smoke.py scripts/migration scripts/benchmark_storage.py
+        run: python -m ruff check tests/ core/chunker.py core/ingestion_pipeline.py core/telemetry.py core/evals.py core/vector_store.py core/generator.py core/retriever.py core/embedder.py core/loader.py api.py rag_config.py api_security.py scripts/docker_smoke.py scripts/image_evidence.py scripts/migration scripts/benchmark_storage.py
 
       - name: Prepare tokenizer cache
         run: python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); print('Tokenizer ready')"
@@ -86,40 +86,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  
-  docker:
-    name: Docker build and smoke tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Validate Compose configuration
-        run: docker compose --env-file .env.example config --no-env-resolution --quiet
-
-      - name: Build runtime image
-        run: docker build --target runtime -t rag-system:smoke .
-
-      - name: Report image size in bytes
-        run: docker image inspect --format '{{.Size}}' rag-system:smoke
-
-      - name: Exercise isolated runtime
-        run: python scripts/docker_smoke.py --image rag-system:smoke
-
-
   security:
     name: Security verification
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -127,43 +97,45 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - name: Install isolated scanners
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.example config --no-env-resolution --quiet
+      - name: Build runtime once and record provenance
+        id: image
+        run: |
+          mkdir evidence
+          docker build --pull --no-cache --target runtime -t rag-system:ci .
+          docker image inspect --format '{{.Id}}' rag-system:ci > evidence/image.id
+          docker image inspect --format '{{.Id}} {{.Size}} {{index .Config.Labels "org.opencontainers.image.base.name"}}' "$(cat evidence/image.id)" | tee evidence/image.txt
+      - name: Capture installed Linux inventories
+        id: inventory
+        run: python scripts/image_evidence.py inventory evidence
+      - name: Exercise isolated runtime
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: python scripts/docker_smoke.py --image "$(cat evidence/image.id)"
+      - name: Install isolated Python scanners
+        id: scanners
+        if: ${{ !cancelled() }}
         run: python -m pip install bandit==1.9.4 pip-audit==2.10.1
       - name: Check runtime source with Bandit
+        if: ${{ !cancelled() && steps.scanners.outcome == 'success' }}
         run: python -m bandit -r core api.py rag_config.py api_security.py
-      - name: Audit runtime dependencies including transitive dependencies
-        if: ${{ !cancelled() }}
-        run: |
-          status=0
-          python -m pip_audit --strict -r requirements.txt --format json --output audit.json || status=$?
-          python - "$status" <<'PY'
-          import json, pathlib, sys
-          report = pathlib.Path("audit.json")
-          if not report.is_file():
-              sys.exit("Dependency audit infrastructure failure: no report")
-          packages = json.loads(report.read_text())["dependencies"]
-          if not packages or any("skip_reason" in p for p in packages):
-              sys.exit("Dependency audit incomplete")
-          findings = [(p["name"], p["version"], v["id"], v["fix_versions"]) for p in packages for v in p["vulns"]]
-          for finding in findings:
-              print(*finding)
-          if findings:
-              sys.exit("Dependency vulnerabilities detected")
-          if sys.argv[1] != "0":
-              sys.exit("Dependency audit infrastructure failure")
-          PY
-      - name: Build runtime for scanning
-        id: image
-        if: ${{ !cancelled() }}
-        run: docker build --target runtime -t rag-system:security .
-      - name: Scan runtime image for high and critical vulnerabilities
+      - name: Audit installed Linux Python packages
+        if: ${{ !cancelled() && steps.scanners.outcome == 'success' && steps.inventory.outcome == 'success' }}
+        run: python scripts/image_evidence.py audit evidence
+      - name: Install Trivy
+        id: trivy
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: v0.76.2
-          image-ref: rag-system:security
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: false
-          exit-code: '42'
-          format: table
+      - name: Scan the smoke-tested image
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: python scripts/image_evidence.py scan evidence
+      - name: Upload image and security evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-security-evidence
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14

@@ -302,7 +302,7 @@ base image, runtime packages and tokenizer cache. The host-side smoke script use
 only Python 3.12 and the Docker CLI.
 
 The builder installs runtime dependencies into a virtual environment. The final
-Python 3.12 slim image copies that environment and the API source, caches the
+Python 3.12 Alpine image copies that environment and the API source, caches the
 `cl100k_base` tokenizer and runs one Uvicorn worker as UID 10001. The build
 context allows only runtime source and build inputs. Development tools and the
 optional cross-encoder dependencies stay outside the image.
@@ -669,9 +669,11 @@ The configured quality gates include:
 - Downloadable HTML and XML coverage reports.
 
 A separate Ubuntu job validates Compose, builds the runtime target, reports image
-size and runs the isolated Docker smoke script under a 25-minute timeout. It uses
-read-only repository permissions and requires no repository secrets. A separate security job runs Bandit, pip-audit and Trivy against source, resolved runtime packages and the built runtime image. Remote Docker
-CI verification is pending.
+size and runs the isolated Docker smoke script in the security job. The quality
+matrix enforces Python 3.12 tests and coverage on Windows and Ubuntu. Security
+builds one image, tests its immutable ID, audits installed Linux packages and scans
+an archive of that image. Reports upload after successful and failed scans.
+Remote CI for the final Alpine change remains pending.
 
 ### Live Integration Smoke Tests
 
@@ -891,3 +893,16 @@ numbers, underscore and hyphen.
 See docs/adr-qdrant.md for the decision, migration procedure and release gates.
 
 Measured prototype performance is recorded in docs/benchmark-results.md.
+
+
+## Selected Alpine runtime
+
+The default Compose build uses the pinned Python 3.12 Alpine 3.24 runtime.
+Independent candidate verification found zero HIGH/CRITICAL findings, 62 audited
+Python distributions without known vulnerabilities, and passing isolated smoke
+and storage recreation checks. Its size was 382,157,212 bytes. Trixie had 53 HIGH
+findings at 472,426,124 bytes. Bookworm had 94 HIGH and two CRITICAL findings at
+481,794,632 bytes. All candidates passed the smoke checks. The regression baseline
+is 147 tests with 92.78% coverage. Final default-image and remote CI verification
+remain required. See [the runtime decision](docs/adr-alpine-runtime.md) for measured
+evidence, musl compatibility, scanner limitations and the digest update procedure.

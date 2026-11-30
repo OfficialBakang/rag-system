@@ -52,7 +52,7 @@ Validation errors omit rejected values. Generic upstream errors use 502 or 503. 
 
 ## Vulnerability management
 
-CI uses Bandit 1.9.4 for runtime Python, pip-audit 2.10.1 for the resolved runtime dependency graph, and Trivy v0.76.2 through the SHA-pinned v0.36.0 action for OS and language packages in the built image. All Bandit findings and known pip-audit vulnerabilities block the job. High and critical Trivy findings block it, including those without fixes. Trivy uses exit code 42 for policy findings. Report generation, advisory database, package-resolution and registry failures require rerunning or repairing the scanner. Treat an incomplete scan as unverified.
+CI uses Bandit 1.9.4 for runtime Python, pip-audit 2.10.1 for the resolved runtime dependency graph, and Trivy v0.76.2 installed through SHA-pinned setup-trivy for OS and language packages in the built image. All Bandit findings and known pip-audit vulnerabilities block the job. High and critical Trivy findings block it, including those without fixes. Trivy uses exit code 42 for policy findings. Report generation, advisory database, package-resolution and registry failures require rerunning or repairing the scanner. Treat an incomplete scan as unverified.
 
 Triage critical issues immediately and high issues before release. Verify affected configurations and compatible fixed versions, rerun the suite, rebuild and rescan. Track lower-severity findings along with upstream fixes. Document any exceptional release decision with an owner, affected versions, reason and expiry. Passing these gates covers only the threats the configured tools detect.
 
@@ -83,3 +83,21 @@ backups. Collection names are deployment-controlled and validated. Local mode ha
 one process owner and is unsuitable for sharing a directory across replicas.
 Use a new volume for migration. The historical Chroma environment is confined to
 one-time export from disposable copies with network access blocked.
+
+
+## Alpine runtime verification
+
+The approved Alpine candidate has zero HIGH/CRITICAL Trivy findings and zero
+known vulnerabilities in its 62 installed Python distributions. The measured
+Debian alternatives retain release-blocking findings. Reports describe the
+scanner database and image at verification time. A clean result cannot establish
+absence of undisclosed vulnerabilities or coverage of every compiled component.
+The strict gate includes unfixed vulnerabilities and treats incomplete scans as
+failures. Final default-image CI remains pending.
+
+The installer-free runtime inherits OS updates from the shared base stage.
+Explicit APK index refresh must succeed before upgrade. Inventory runs with
+network disabled and APK's --no-network option. Build update commands have no
+error suppression. The quality matrix and security job are both required for
+release. Security includes the network-isolated Docker smoke and persistence test.
+See [the runtime decision](docs/adr-alpine-runtime.md) for updates and reproduction.

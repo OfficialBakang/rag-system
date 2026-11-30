@@ -1,23 +1,31 @@
+# Refresh this official multi-architecture digest through a tested dependency update.
+ARG PYTHON_BASE=python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM ${PYTHON_BASE} AS base
+RUN apk --no-cache update \
+    && apk --no-cache upgrade
 
-FROM python:3.12-slim AS builder
+FROM base AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /build
 
-RUN python -m venv /opt/venv
-
-ENV PATH="/opt/venv/bin:$PATH"
+RUN python -m venv --without-pip /opt/venv
 
 COPY requirements.txt .
 
-RUN python -m pip install --upgrade pip \
-    && python -m pip install -r requirements.txt \
-    && python -m pip check
+RUN python -m pip --python /opt/venv install --only-binary=:all: -r requirements.txt \
+    && python -m pip --python /opt/venv check
 
 
-FROM python:3.12-slim AS runtime
+FROM base AS runtime
+ARG PYTHON_BASE
+LABEL org.opencontainers.image.base.name="${PYTHON_BASE}"
+
+# Remove the installer and its stdlib bootstrap, which embeds another pip wheel.
+RUN /usr/local/bin/python -m pip uninstall -y setuptools pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip
 
 LABEL org.opencontainers.image.title="RAG System" \
       org.opencontainers.image.description="Retrieval-Augmented Generation API" \
@@ -34,9 +42,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 WORKDIR /app
 
-RUN groupadd --gid 10001 appuser \
-    && useradd --uid 10001 --gid 10001 \
-       --create-home appuser \
+RUN addgroup -g 10001 appuser \
+    && adduser -D -u 10001 -G appuser appuser \
     && mkdir -p /app/data/qdrant /opt/tokenizer-cache
 
 COPY --from=builder /opt/venv /opt/venv

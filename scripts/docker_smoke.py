@@ -115,7 +115,8 @@ from pathlib import Path
 from tempfile import TemporaryFile
 import tiktoken
 import importlib.util
-assert importlib.util.find_spec('chromadb') is None
+for name in ('chromadb', 'pip', 'ensurepip', 'setuptools'):
+    assert importlib.util.find_spec(name) is None, name
 assert os.geteuid() == 10001
 uid_line = next(line for line in Path('/proc/1/status').read_text().splitlines()
                 if line.startswith('Uid:'))
@@ -149,8 +150,7 @@ def verify(image):
             wait_for_api(cid)
             docker("exec", cid, "python", "-c", HTTP + CHECK_API)
             docker("exec", cid, "python", "-c", CHECK_RUNTIME)
-            docker("exec", cid, "python", "-m", "pip", "check")
-        # Embedded Chroma gets exclusive access while the API is stopped.
+        # Embedded Qdrant gets exclusive access while the API is stopped.
         with container(image, volume, "python", "-c", SEED) as writer:
             if docker("wait", writer) != "0":
                 raise RuntimeError("Synthetic Chroma write or vector lookup failed")
